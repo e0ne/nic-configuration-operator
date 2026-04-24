@@ -198,7 +198,7 @@ func (m *spectrumXConfigManager) checkParamsApplied(ctx context.Context, mlxconf
 
 	// Check DMS params
 	if len(dmsParams) > 0 {
-		dmsClient, err := m.dmsManager.GetDMSClientBySerialNumber(device.Status.SerialNumber)
+		dmsClient, err := m.dmsManager.GetDMSClientByPCIAddress(device.Status.Ports[0].PCI)
 		if err != nil {
 			log.Log.Error(err, "checkParamsApplied(): failed to get DMS client", "device", device.Name)
 			return false, err
@@ -232,7 +232,7 @@ func (m *spectrumXConfigManager) applyParams(mlxconfigParams, dmsParams []types.
 
 	// Apply DMS params
 	if len(dmsParams) > 0 {
-		dmsClient, err := m.dmsManager.GetDMSClientBySerialNumber(device.Status.SerialNumber)
+		dmsClient, err := m.dmsManager.GetDMSClientByPCIAddress(device.Status.Ports[0].PCI)
 		if err != nil {
 			log.Log.Error(err, "applyParams(): failed to get DMS client", "device", device.Name)
 			return err
@@ -477,7 +477,7 @@ func (m *spectrumXConfigManager) RuntimeConfigApplied(device *v1alpha1.NicDevice
 		return false, fmt.Errorf("spectrumx config not found for version %s", spcXSpec.Version)
 	}
 
-	dmsClient, err := m.dmsManager.GetDMSClientBySerialNumber(device.Status.SerialNumber)
+	dmsClient, err := dms.GetDMSClientForDevice(m.dmsManager, device)
 	if err != nil {
 		log.Log.Error(err, "RuntimeConfigApplied(): failed to get DMS client", "device", device.Name)
 		return false, err
@@ -631,7 +631,7 @@ func (m *spectrumXConfigManager) ApplyRuntimeConfig(device *v1alpha1.NicDevice) 
 		return fmt.Errorf("spectrumx config not found for version %s", spcXSpec.Version)
 	}
 
-	dmsClient, err := m.dmsManager.GetDMSClientBySerialNumber(device.Status.SerialNumber)
+	dmsClient, err := dms.GetDMSClientForDevice(m.dmsManager, device)
 	if err != nil {
 		log.Log.Error(err, "ApplyRuntimeConfig(): failed to get DMS client", "device", device.Name)
 		return err

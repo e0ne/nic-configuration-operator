@@ -30,8 +30,9 @@ import (
 )
 
 type DeviceDiscovery interface {
-	// DiscoverNicDevices discovers Nvidia NIC devices on the host and returns back a map of serial numbers to device statuses
-	DiscoverNicDevices() (map[string]v1alpha1.NicDeviceStatus, error)
+	// DiscoverNicDevices discovers Nvidia NIC devices on the host and returns back a map of
+	// PCI device addresses (Domain:Bus:Device, function stripped) to NicDevice objects.
+	DiscoverNicDevices() (map[string]v1alpha1.NicDevice, error)
 }
 
 type deviceDiscovery struct {
@@ -41,8 +42,12 @@ type deviceDiscovery struct {
 	nodeName string
 }
 
-// DiscoverNicDevices uses host utils to discover Nvidia NIC devices on the host and returns back a map of serial numbers to device statuses
-func (d deviceDiscovery) DiscoverNicDevices() (map[string]v1alpha1.NicDeviceStatus, error) {
+// DiscoverNicDevices uses host utils to discover Nvidia NIC devices on the host and returns back a map of
+// PCI device addresses (Domain:Bus:Device, function stripped) to NicDevice objects. PCI functions that share
+// the same Domain:Bus:Device are ports of the same physical NIC and are merged into one NicDevice. Keying
+// by PCI device address (rather than serial number) is required on systems where multiple cards share a
+// flashed VPD image (e.g. embedded NICs on HGX B300).
+func (d deviceDiscovery) DiscoverNicDevices() (map[string]v1alpha1.NicDevice, error) {
 	log.Log.Info("ConfigurationManager.DiscoverNicDevices()")
 
 	pciDevices, err := d.utils.GetPCIDevices()
@@ -51,8 +56,7 @@ func (d deviceDiscovery) DiscoverNicDevices() (map[string]v1alpha1.NicDeviceStat
 		return nil, err
 	}
 
-	// Map of Serial Number to nic device
-	devices := make(map[string]v1alpha1.NicDeviceStatus)
+	statuses := make(map[string]v1alpha1.NicDeviceStatus)
 
 	for _, device := range pciDevices {
 		if device.Vendor.ID != consts.MellanoxVendor {
@@ -96,8 +100,8 @@ func (d deviceDiscovery) DiscoverNicDevices() (map[string]v1alpha1.NicDeviceStat
 			continue
 		}
 
-		// Devices with the same serial number are ports of the same NIC, so grouping them
-		deviceStatus, ok := devices[vpd.SerialNumber]
+		pciKey := utils.PCIDeviceAddress(device.Address)
+		deviceStatus, ok := statuses[pciKey]
 
 		if !ok {
 			firmwareVersion, psid, err := d.utils.GetFirmwareVersionAndPSID(device.Address)
@@ -133,7 +137,7 @@ func (d deviceDiscovery) DiscoverNicDevices() (map[string]v1alpha1.NicDeviceStat
 				Ports:           []v1alpha1.NicDevicePortSpec{},
 			}
 
-			devices[vpd.SerialNumber] = deviceStatus
+			log.Log.Info("Discovered NIC device", "address", device.Address, "status", deviceStatus)
 		}
 
 		networkInterface := d.utils.GetInterfaceName(device.Address)
@@ -145,7 +149,14 @@ func (d deviceDiscovery) DiscoverNicDevices() (map[string]v1alpha1.NicDeviceStat
 			RdmaInterface:    rdmaInterface,
 		})
 
-		devices[deviceStatus.SerialNumber] = deviceStatus
+		statuses[pciKey] = deviceStatus
+	}
+
+	devices := make(map[string]v1alpha1.NicDevice, len(statuses))
+	for pciKey, status := range statuses {
+		devices[pciKey] = v1alpha1.NicDevice{
+			Status: status,
+		}
 	}
 
 	log.Log.V(2).Info("Found devices", "devices", devices)

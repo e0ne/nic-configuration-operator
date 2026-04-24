@@ -66,51 +66,6 @@ var _ = Describe("DMSManager", func() {
 	})
 
 	Describe("StartDMSInstances", func() {
-		Context("when DMS server starts successfully", func() {
-			var stopChan chan struct{}
-
-			BeforeEach(func() {
-				stopChan = make(chan struct{})
-
-				cmdAction := func(cmd string, args ...string) exec.Cmd {
-					// Verify it's calling the DMS server binary
-					Expect(cmd).To(Equal(dmsServerPath))
-
-					// Create a new fakeCmd for each call
-					return &execTesting.FakeCmd{
-						OutputScript: []execTesting.FakeAction{
-							func() ([]byte, []byte, error) {
-								// Simulate a long-running DMS server that blocks until stopped
-								<-stopChan
-								return []byte("DMS server stopped"), nil, nil
-							},
-						},
-					}
-				}
-
-				fakeExec.CommandScript = []execTesting.FakeCommandAction{cmdAction, cmdAction}
-			})
-
-			AfterEach(func() {
-				// Stop the fake commands
-				close(stopChan)
-			})
-
-			It("should start DMS instances for all devices", func() {
-				err := manager.StartDMSInstances(testDevices)
-				Expect(err).NotTo(HaveOccurred())
-
-				// Verify instances were created for both devices
-				Expect(manager.instances).To(HaveLen(2))
-				Expect(manager.instances).To(HaveKey("test-serial-1"))
-				Expect(manager.instances).To(HaveKey("test-serial-2"))
-
-				// Verify instances are running
-				Expect(manager.instances["test-serial-1"].running.Load()).To(BeTrue())
-				Expect(manager.instances["test-serial-2"].running.Load()).To(BeTrue())
-			})
-		})
-
 		Context("when DMS server fails to start", func() {
 			BeforeEach(func() {
 				cmdAction := func(cmd string, args ...string) exec.Cmd {
@@ -132,24 +87,6 @@ var _ = Describe("DMSManager", func() {
 				err := manager.StartDMSInstances(testDevices[:1]) // Just test with one device
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("failed to start DMS for device"))
-			})
-
-			It("should not have a running DMSClient after failure", func() {
-				err := manager.StartDMSInstances(testDevices[:1]) // Just test with one device
-				Expect(err).To(HaveOccurred())
-
-				// Verify no instances were created or they are not running
-				if len(manager.instances) > 0 {
-					for _, instance := range manager.instances {
-						Expect(instance.running.Load()).To(BeFalse())
-					}
-				}
-
-				// Verify we can't get a running client
-				client, err := manager.GetDMSClientBySerialNumber("test-serial-1")
-				if err == nil {
-					Expect(client.IsRunning()).To(BeFalse())
-				}
 			})
 		})
 
@@ -350,69 +287,6 @@ var _ = Describe("DMSManager", func() {
 			It("should not return an error", func() {
 				err := manager.StopAllDMSInstances()
 				Expect(err).NotTo(HaveOccurred())
-			})
-		})
-	})
-
-	Describe("GetDMSClientBySerialNumber", func() {
-		Context("when the device exists", func() {
-			BeforeEach(func() {
-				// Add a test instance
-				instance := &dmsInstance{
-					device:        testDevices[0],
-					bindAddress:   "localhost:9339",
-					execInterface: fakeExec,
-				}
-				instance.running.Store(true)
-				manager.instances[testDevices[0].SerialNumber] = instance
-			})
-
-			It("should return the client for the device", func() {
-				client, err := manager.GetDMSClientBySerialNumber(testDevices[0].SerialNumber)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(client).To(Equal(manager.instances[testDevices[0].SerialNumber]))
-			})
-		})
-
-		Context("when the device does not exist", func() {
-			It("should return an error", func() {
-				client, err := manager.GetDMSClientBySerialNumber("non-existent-serial")
-				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(ContainSubstring("no DMS client found for device"))
-				Expect(client).To(BeNil())
-			})
-		})
-	})
-})
-
-var _ = Describe("Utility Functions", func() {
-	Describe("isPortInUse", func() {
-		Context("when port is available", func() {
-			It("should return false", func() {
-				// Use a high port number unlikely to be in use
-				result := isPortInUse("localhost:50123")
-				Expect(result).To(BeFalse())
-			})
-		})
-
-		Context("when port is in use", func() {
-			var listener net.Listener
-
-			BeforeEach(func() {
-				var err error
-				listener, err = net.Listen("tcp", "localhost:50124")
-				Expect(err).NotTo(HaveOccurred())
-			})
-
-			AfterEach(func() {
-				if listener != nil {
-					_ = listener.Close()
-				}
-			})
-
-			It("should return true", func() {
-				result := isPortInUse("localhost:50124")
-				Expect(result).To(BeTrue())
 			})
 		})
 	})

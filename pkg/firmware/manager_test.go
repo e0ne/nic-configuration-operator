@@ -475,7 +475,8 @@ var _ = Describe("FirmwareManager", func() {
 
 				fwUtilsMock.On("GetFirmwareVersionsFromDevice", pci).
 					Return("", "", errors.New("version check failed")).Once()
-				dmsManagerMock.On("GetDMSClientBySerialNumber", testSerial).Return(dmsClientMock, nil).Once()
+				dmsManagerMock.On("GetDMSClientByPCIAddress", "0000:3b:00").Return(dmsClientMock, nil).Once()
+				fwUtilsMock.On("EnsureDeviceBoundToMlx5Core", pci).Return(nil).Once()
 				dmsClientMock.On("InstallBFB", mock.Anything, fwVersion, expectedBFBPath).Return(nil).Once()
 
 				err := manager.BurnNicFirmware(context.Background(), device, fwVersion)
@@ -488,7 +489,8 @@ var _ = Describe("FirmwareManager", func() {
 
 				fwUtilsMock.On("GetFirmwareVersionsFromDevice", pci).
 					Return("", "", errors.New("version check failed")).Once()
-				dmsManagerMock.On("GetDMSClientBySerialNumber", testSerial).Return(dmsClientMock, nil).Once()
+				dmsManagerMock.On("GetDMSClientByPCIAddress", "0000:3b:00").Return(dmsClientMock, nil).Once()
+				fwUtilsMock.On("EnsureDeviceBoundToMlx5Core", pci).Return(nil).Once()
 				dmsClientMock.On("InstallBFB", mock.Anything, fwVersion, expectedBFBPath).Return(nil).Once()
 
 				err := manager.BurnNicFirmware(context.Background(), device, fwVersion)
@@ -516,7 +518,7 @@ var _ = Describe("FirmwareManager", func() {
 
 				fwUtilsMock.On("GetFirmwareVersionsFromDevice", pci).
 					Return("", "", errors.New("version check failed")).Once()
-				dmsManagerMock.On("GetDMSClientBySerialNumber", testSerial).Return(nil, dmsError).Once()
+				dmsManagerMock.On("GetDMSClientByPCIAddress", "0000:3b:00").Return(nil, dmsError).Once()
 
 				err := manager.BurnNicFirmware(context.Background(), device, fwVersion)
 				Expect(err).To(HaveOccurred())
@@ -530,7 +532,8 @@ var _ = Describe("FirmwareManager", func() {
 
 				fwUtilsMock.On("GetFirmwareVersionsFromDevice", pci).
 					Return("", "", errors.New("version check failed")).Once()
-				dmsManagerMock.On("GetDMSClientBySerialNumber", testSerial).Return(dmsClientMock, nil).Once()
+				dmsManagerMock.On("GetDMSClientByPCIAddress", "0000:3b:00").Return(dmsClientMock, nil).Once()
+				fwUtilsMock.On("EnsureDeviceBoundToMlx5Core", pci).Return(nil).Once()
 				dmsClientMock.On("InstallBFB", mock.Anything, fwVersion, expectedBFBPath).Return(installError).Once()
 
 				err := manager.BurnNicFirmware(context.Background(), device, fwVersion)

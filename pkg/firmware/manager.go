@@ -233,7 +233,7 @@ func (f firmwareManager) BurnNicFirmware(ctx context.Context, device *v1alpha1.N
 func (f firmwareManager) burnBlueFieldFirmware(ctx context.Context, device *v1alpha1.NicDevice, version string, cacheDir string) error {
 	log.Log.Info("FirmwareManager.burnBlueFieldFirmware()", "device", device.Name, "version", version)
 
-	dmsClient, err := f.dmsManager.GetDMSClientBySerialNumber(device.Status.SerialNumber)
+	dmsClient, err := f.dmsManager.GetDMSClientByPCIAddress(device.Status.Ports[0].PCI)
 	if err != nil {
 		log.Log.Error(err, "failed to get DMS client", "device", device.Name)
 		return err
@@ -272,7 +272,7 @@ func (f firmwareManager) burnBlueFieldFirmware(ctx context.Context, device *v1al
 }
 
 // burnDefaultFirmware handles firmware updates for regular NIC devices using binary files
-func (f firmwareManager) burnDefaultFirmware(ctx context.Context, device *v1alpha1.NicDevice, version string, cacheDir string) error {
+func (f firmwareManager) burnDefaultFirmware(_ context.Context, device *v1alpha1.NicDevice, version string, cacheDir string) error {
 	log.Log.Info("FirmwareManager.burnDefaultFirmware()", "device", device.Name, "version", version)
 
 	devicePSID := device.Status.PSID
@@ -330,18 +330,55 @@ func (f firmwareManager) burnDefaultFirmware(ctx context.Context, device *v1alph
 		return err
 	}
 
-	err = f.utils.VerifyImageBootable(copiedFilePath)
+	return nil
+}
+
+// getVersionFromFirmwareFile extracts the firmware version (and PSID for ConnectX) from a firmware file.
+// For ConnectX .bin files: uses flint to read version and PSID.
+// For BlueField .bfb files: uses mlx-mkbfb to extract version map, then looks up device type (PSID returned empty).
+func (f firmwareManager) getVersionFromFirmwareFile(device *v1alpha1.NicDevice, fwFilePath string) (string, string, error) {
+	if utilsPkg.IsBlueFieldDevice(device.Status.Type) {
+		versions, err := f.utils.GetFWVersionsFromBFB(fwFilePath)
+		if err != nil {
+			return "", "", err
+		}
+		version, found := versions[device.Status.Type]
+		if !found {
+			return "", "", fmt.Errorf("BFB file does not contain firmware for device type %s", device.Status.Type)
+		}
+		return version, "", nil
+	}
+
+	version, psid, err := f.utils.GetFirmwareVersionAndPSIDFromFWBinary(fwFilePath)
 	if err != nil {
-		log.Log.Error(err, "copied fw image file is not bootable", "path", copiedFilePath)
+		return "", "", err
+	}
+	return version, psid, nil
+}
+
+// installBlueFieldFirmware installs firmware on a BlueField device via DMS
+func (f firmwareManager) installBlueFieldFirmware(ctx context.Context, device *v1alpha1.NicDevice, version string, fwFilePath string) error {
+	dmsClient, err := dms.GetDMSClientForDevice(f.dmsManager, device)
+	if err != nil {
+		log.Log.Error(err, "failed to get DMS client", "device", device.Name)
 		return err
 	}
 
-	pci := device.Status.Ports[0].PCI
-	log.Log.Info("Starting firmware image burning. The process might take a long time", "path", fwPath, "pci", pci)
+	// Workaround for a DMS bug: `os install` / `os activate` unconditionally unbinds every
+	// PCI function of the device, which fails with ENODEV if a function is already unbound
+	// (e.g. manually unbound by an operator). Rebind any managed PF that is currently unbound
+	// so the DMS unbind step finds each function in the expected state.
+	for _, port := range device.Status.Ports {
+		if err := f.utils.EnsureDeviceBoundToMlx5Core(port.PCI); err != nil {
+			log.Log.Error(err, "failed to ensure PCI function is bound to mlx5_core before BFB install",
+				"device", device.Name, "pci", port.PCI)
+			return err
+		}
+	}
 
-	err = f.utils.BurnNicFirmware(ctx, pci, copiedFilePath)
+	err = dmsClient.InstallBFB(ctx, version, fwFilePath)
 	if err != nil {
-		log.Log.Error(err, "failed to burn FW on device", "path", fwPath, "pci", pci)
+		log.Log.Error(err, "failed to install BFB", "device", device.Name)
 		return err
 	}
 

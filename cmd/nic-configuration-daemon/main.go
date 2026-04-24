@@ -19,10 +19,8 @@ package main
 import (
 	"flag"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	maintenanceoperator "github.com/Mellanox/maintenance-operator/api/v1alpha1"
@@ -121,7 +119,12 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err := dmsManager.StartDMSInstances(slices.Collect(maps.Values(devices))); err != nil {
+	deviceStatuses := make([]v1alpha1.NicDeviceStatus, 0, len(devices))
+	for _, device := range devices {
+		deviceStatuses = append(deviceStatuses, device.Status)
+	}
+
+	if err := dmsManager.StartDMSInstances(deviceStatuses); err != nil {
 		log.Log.Error(err, "failed to start DMS instances")
 		os.Exit(1)
 	}

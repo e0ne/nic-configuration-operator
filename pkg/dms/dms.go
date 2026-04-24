@@ -17,10 +17,12 @@ package dms
 
 import (
 	"fmt"
+	"github.com/Mellanox/nic-configuration-operator/pkg/utils"
 	"net"
 	"os"
 	"path"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	execUtils "k8s.io/utils/exec"
@@ -40,8 +42,20 @@ type DMSManager interface {
 	StartDMSInstances(devices []v1alpha1.NicDeviceStatus) error
 	// StopAllDMSInstances stops all running DMS instances
 	StopAllDMSInstances() error
-	// GetDMSClientBySerialNumber returns the DMS client for a specific device identified by its PCI address
-	GetDMSClientBySerialNumber(serialNumber string) (DMSClient, error)
+	// GetDMSClientByPCIAddress returns the DMS client for a device identified by its PCI
+	// device address (Domain:Bus:Device, function stripped). This is the NIC uniqueness
+	// key used throughout the operator; it remains unique on systems where multiple cards
+	// share a flashed serial number (e.g. embedded NICs on HGX B300).
+	GetDMSClientByPCIAddress(pciDeviceAddr string) (DMSClient, error)
+}
+
+// GetDMSClientForDevice is a convenience wrapper that derives the PCI device key
+// from device.Status.Ports[0].PCI and looks up the DMS client for it.
+func GetDMSClientForDevice(mgr DMSManager, device *v1alpha1.NicDevice) (DMSClient, error) {
+	if device == nil || len(device.Status.Ports) == 0 {
+		return nil, fmt.Errorf("device has no ports")
+	}
+	return mgr.GetDMSClientByPCIAddress(utils.PCIDeviceAddress(device.Status.Ports[0].PCI))
 }
 
 type dmsManager struct {
@@ -49,6 +63,8 @@ type dmsManager struct {
 	mutex         sync.RWMutex
 	nextPort      int
 	execInterface execUtils.Interface
+
+	running atomic.Bool
 }
 
 // NewDMSManager creates a new instance of DMSManager
@@ -147,9 +163,9 @@ func (m *dmsManager) StartDMSInstances(devices []v1alpha1.NicDeviceStatus) error
 
 		log.Log.V(2).Info("DMS server process started", "device", device.SerialNumber)
 
-		m.instances[device.SerialNumber] = instance
+		m.instances[device.Ports[0].PCI] = instance
 
-		log.Log.Info("Started DMS instance", "device", device.SerialNumber, "bind_address", instance.bindAddress)
+		log.Log.Info("Started DMS instance", "device", device.SerialNumber, "PCI", device.Ports[0].PCI, "bind_address", instance.bindAddress)
 	}
 
 	log.Log.V(2).Info("All DMS instances started", "instanceCount", len(m.instances))
@@ -184,20 +200,24 @@ func (m *dmsManager) StopAllDMSInstances() error {
 	return lastErr
 }
 
-// GetDMSClientBySerialNumber returns the DMS client for a specific device identified by its serial number
-func (m *dmsManager) GetDMSClientBySerialNumber(serialNumber string) (DMSClient, error) {
-	log.Log.V(2).Info("GetDMSClientBySerialNumber", "serialNumber", serialNumber)
+// GetDMSClientByPCIAddress returns the DMS client for a device identified by its PCI device address.
+func (m *dmsManager) GetDMSClientByPCIAddress(pciDeviceAddr string) (DMSClient, error) {
+	log.Log.V(2).Info("GetDMSClientByPCIAddress", "pciDeviceAddr", pciDeviceAddr)
 	m.mutex.RLock()
 	defer m.mutex.RUnlock()
 
-	instance, ok := m.instances[serialNumber]
-	if !ok {
-		log.Log.V(2).Info("No DMS client found", "serialNumber", serialNumber)
-		return nil, fmt.Errorf("no DMS client found for device with serial number %s", serialNumber)
+	if !m.running.Load() {
+		return nil, fmt.Errorf("DMS server is not running")
 	}
 
-	log.Log.V(2).Info("Found DMS client", "serialNumber", serialNumber, "running", instance.running.Load())
-	return instance, nil
+	client, ok := m.instances[pciDeviceAddr]
+	if !ok {
+		log.Log.V(2).Info("No DMS client found", "pciDeviceAddr", pciDeviceAddr)
+		return nil, fmt.Errorf("no DMS client found for device with PCI address %s", pciDeviceAddr)
+	}
+
+	log.Log.V(2).Info("Found DMS client", "pciDeviceAddr", pciDeviceAddr)
+	return client, nil
 }
 
 // isPortInUse checks if a port is already in use
